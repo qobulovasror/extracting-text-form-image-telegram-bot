@@ -1,0 +1,17 @@
+services:
+  bot:
+    build: .
+    container_name: ocr-bot
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      BOT_TOKEN: ${BOT_TOKEN}
+      RATE_LIMIT_REQUESTS: ${RATE_LIMIT_REQUESTS:-3}
+      RATE_LIMIT_WINDOW: ${RATE_LIMIT_WINDOW:-60}
+      TESSERACT_LANG: ${TESSERACT_LANG:-eng}
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
