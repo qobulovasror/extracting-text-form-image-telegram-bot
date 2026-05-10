@@ -231,6 +231,44 @@ async def on_text(message: Message) -> None:
     await message.answer("📷 Please send a photo to extract text from it.")
 
 
+async def notify_pending_users(bot: Bot) -> None:
+    """Drain updates queued during downtime, ping each unique sender once, drop the rest."""
+    try:
+        updates = await bot.get_updates(timeout=0, limit=100)
+    except Exception:
+        logger.exception("Failed to fetch pending updates on startup")
+        return
+
+    if not updates:
+        logger.info("No pending updates from downtime")
+        return
+
+    user_ids: set[int] = set()
+    for u in updates:
+        msg = u.message or u.edited_message
+        if msg and msg.from_user and not msg.from_user.is_bot:
+            user_ids.add(msg.from_user.id)
+
+    logger.info(
+        "Pending updates: %d from %d unique users", len(updates), len(user_ids)
+    )
+
+    for uid in user_ids:
+        try:
+            await bot.send_message(
+                uid,
+                "🔄 The bot was offline for a moment and is back online now.\n"
+                "Your previous message was not processed — please send it again.",
+            )
+        except Exception:
+            logger.warning("Could not notify user %s about restart", uid)
+
+    try:
+        await bot.get_updates(offset=updates[-1].update_id + 1, timeout=0, limit=1)
+    except Exception:
+        logger.exception("Failed to advance update offset after notifying users")
+
+
 async def main() -> None:
     bot = Bot(
         token=BOT_TOKEN,
@@ -238,6 +276,7 @@ async def main() -> None:
     )
     logger.info("Bot starting...")
     try:
+        await notify_pending_users(bot)
         await dp.start_polling(bot, allowed_updates=dp.resolve_used_update_types())
     finally:
         await bot.session.close()

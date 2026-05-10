@@ -21,6 +21,23 @@
 
 It also features a **dedicated bank-card detection mode**: when a 16-digit card number is recognized in the image, the bot validates it with the **Luhn algorithm** and returns *only* the card number — making it ideal for fintech assistants and quick "scan-my-card" workflows.
 
+> 🚫 **No ads. No mandatory channel subscriptions. No paywalls.**
+> Just send a photo and get the text back. The bot will never force you to join a channel, watch a sponsored message, or share your data — the only thing it does is OCR.
+
+---
+
+## 🎯 Why this bot?
+
+Most public OCR bots on Telegram come bundled with **forced channel subscriptions**, **sponsored messages**, **rate-limit walls that push you to a "premium" tier**, or trackers that quietly hoard your images. This one does **none of that**.
+
+- ❌ No "join our channel to continue" gates.
+- ❌ No ads injected into your replies.
+- ❌ No premium tier — every user gets the same fair rate limit.
+- ❌ No analytics, telemetry, or third-party SDKs.
+- ✅ Self-host it, read every line of code, change anything you want.
+
+The entire bot is **one Python file** (~250 lines). What you see is what runs.
+
 ---
 
 ## 🚀 Features
@@ -30,6 +47,9 @@ It also features a **dedicated bank-card detection mode**: when a 16-digit card 
 | 📷 **Image → Text OCR** | High-accuracy text extraction from any photo. |
 | 💳 **Smart card detection** | 16-digit numbers validated with the Luhn algorithm. |
 | 🌍 **Multilingual** | English, Russian, or any combo (`eng+rus`, `eng+uzb`, …). |
+| 🚫 **Zero ads** | No sponsored messages, no banners, no promo links — ever. |
+| 🔓 **No forced subscriptions** | The bot never asks you to join a channel or group to use it. |
+| 🔁 **Graceful restart handling** | After downtime, queued messages are dropped and each affected user gets a single "I'm back, please resend" notice — no message floods. |
 | ⚡ **Async & non-blocking** | CPU-bound OCR runs in a thread pool — the event loop stays free. |
 | 🛡️ **Per-user rate limiting** | Sliding-window middleware prevents abuse. |
 | 🧹 **Auto cleanup** | Temporary image files are always removed (even on failure). |
@@ -80,7 +100,7 @@ Talk to [@BotFather](https://t.me/BotFather) on Telegram → `/newbot` → copy 
 ### 2. Clone & configure
 
 ```bash
-git clone <your-repo-url> img-to-text
+git clone https://github.com/qobulovasror/extracting-text-form-image-telegram-bot
 cd img-to-text
 cp .env.example .env
 # Edit .env and paste your BOT_TOKEN
@@ -152,6 +172,7 @@ img-to-text/
 | `process_image_blocking()` | Multi-PSM, multi-variant OCR with smart fallback. |
 | `RateLimitMiddleware` | Per-user sliding-window limiter for photo messages. |
 | `on_photo()` | Main handler — orchestrates download → OCR → reply. |
+| `notify_pending_users()` | On startup, drops downtime backlog and notifies each affected user once. |
 
 ---
 
