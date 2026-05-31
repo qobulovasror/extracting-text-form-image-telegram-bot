@@ -19,7 +19,9 @@
 
 **img-to-text** is an asynchronous Telegram bot that extracts text from any photo a user sends. It runs Tesseract OCR through a multi-stage OpenCV preprocessing pipeline and falls back through several PSM (Page Segmentation Mode) configurations to maximise accuracy.
 
-It also features a **dedicated bank-card detection mode**: when a 16-digit card number is recognized in the image, the bot validates it with the **Luhn algorithm** and returns *only* the card number — making it ideal for fintech assistants and quick "scan-my-card" workflows.
+It also features a **built-in QR code reader**: any photo containing one (or several) QR codes is decoded with OpenCV's `QRCodeDetector` **before** OCR runs — perfect for URLs, Wi-Fi credentials, contact cards, payment links, or any other QR payload.
+
+And finally, a **dedicated bank-card detection mode**: when a 16-digit card number is recognized in the image, the bot validates it with the **Luhn algorithm** and returns *only* the card number — making it ideal for fintech assistants and quick "scan-my-card" workflows.
 
 > 🚫 **No ads. No mandatory channel subscriptions. No paywalls.**
 > Just send a photo and get the text back. The bot will never force you to join a channel, watch a sponsored message, or share your data — the only thing it does is OCR.
@@ -45,6 +47,7 @@ The entire bot is **one Python file** (~250 lines). What you see is what runs.
 | | |
 | --- | --- |
 | 📷 **Image → Text OCR** | High-accuracy text extraction from any photo. |
+| 🔳 **QR code decoding** | Single or multiple QR codes are decoded via OpenCV before OCR runs. |
 | 💳 **Smart card detection** | 16-digit numbers validated with the Luhn algorithm. |
 | 🌍 **Multilingual** | English, Russian, or any combo (`eng+rus`, `eng+uzb`, …). |
 | 🚫 **Zero ads** | No sponsored messages, no banners, no promo links — ever. |
@@ -67,27 +70,31 @@ flowchart LR
     B --> C{Rate-limit<br/>middleware}
     C -- ⛔ over limit --> X[Reply: try later]
     C -- ✅ allowed --> D[Download to /tmp]
-    D --> E[OpenCV preprocess<br/>gray + Otsu + upscale]
+    D --> Q[OpenCV<br/>QRCodeDetector]
+    Q -- 🔳 QR found --> QR[Reply: decoded QR payloads]
+    Q -- no QR --> E[OpenCV preprocess<br/>gray + Otsu + upscale]
     E --> F[Tesseract OCR<br/>PSM 6, fallback PSM 11]
     F --> G{16-digit Luhn<br/>match?}
     G -- yes --> H[Reply: card number only]
     G -- no  --> I[Reply: extracted text]
-    H --> Z[🧹 Delete temp file]
+    QR --> Z[🧹 Delete temp file]
+    H --> Z
     I --> Z
 ```
 
-### The OCR pipeline in detail
+### The pipeline in detail
 
 1. **Download** the highest-resolution photo variant from Telegram.
-2. **Preprocess** with OpenCV:
+2. **QR scan first** — run `cv2.QRCodeDetector` (multi-QR mode, single-QR fallback). If anything decodes, reply with the payload(s) and stop. This is fast and cheap, so it always runs before OCR.
+3. **Preprocess** with OpenCV:
    - Convert to grayscale.
    - Upscale to ≥ 1200 px on the longest side (cubic interpolation).
    - Gaussian blur + **Otsu binarization** for clean thresholding.
-3. **OCR pass 1** — Tesseract with `--psm 6` on each preprocessed variant.
-4. **Card check** — if any pass yields a Luhn-valid 16-digit number, return it immediately.
-5. **OCR pass 2** — fallback to `--psm 11` (sparse text) if results were too short.
-6. **Pick winner** — return the longest text candidate.
-7. **Reply** — either the card number (in `<code>` block) or the full extracted text (truncated at 3500 chars).
+4. **OCR pass 1** — Tesseract with `--psm 6` on each preprocessed variant.
+5. **Card check** — if any pass yields a Luhn-valid 16-digit number, return it immediately.
+6. **OCR pass 2** — fallback to `--psm 11` (sparse text) if results were too short.
+7. **Pick winner** — return the longest text candidate.
+8. **Reply** — either the QR payload(s), the card number (in `<code>` block), or the full extracted text (truncated at 3500 chars).
 
 ---
 
@@ -166,12 +173,14 @@ img-to-text/
 
 | Symbol | Role |
 | --- | --- |
+| `decode_qr_codes_blocking()` | Detects and decodes single/multi QR codes via OpenCV. |
+| `format_qr_reply()` | Builds the HTML reply for one or several QR payloads (escaped + truncated). |
 | `luhn_check()` | Validates a numeric string with the Luhn checksum. |
 | `find_valid_card()` | Regex-scans text for a 16-digit Luhn-valid number. |
 | `preprocess_variants()` | Builds gray + Otsu OpenCV variants for OCR. |
 | `process_image_blocking()` | Multi-PSM, multi-variant OCR with smart fallback. |
 | `RateLimitMiddleware` | Per-user sliding-window limiter for photo messages. |
-| `on_photo()` | Main handler — orchestrates download → OCR → reply. |
+| `on_photo()` | Main handler — orchestrates download → QR → OCR → reply. |
 | `notify_pending_users()` | On startup, drops downtime backlog and notifies each affected user once. |
 
 ---
@@ -202,6 +211,8 @@ Send a photo of:
 | What to test | Expected reply |
 | --- | --- |
 | 📄 A printed page | The full extracted text in a `<pre>` block. |
+| 🔳 A single QR code | The decoded payload (e.g. URL, Wi-Fi config, text). |
+| 🔳🔳 A photo with several QR codes | Each payload listed and numbered. |
 | 💳 A credit card | Just the 16-digit number, formatted as inline code. |
 | 🌫️ A blurry photo | OCR's best effort — usually still readable. |
 | 🚫 An empty/blank image | "⚠️ No text could be extracted from this image." |
@@ -225,6 +236,15 @@ Send a photo of:
 - Set the right `TESSERACT_LANG` — wrong language ⇒ garbage output.
 - Try better-lit, higher-resolution photos (≥ 1200 px on the long side helps a lot).
 - For non-Latin scripts, install the matching Tesseract language pack in the Dockerfile.
+</details>
+
+<details>
+<summary><b>QR code is not detected</b></summary>
+
+- Make sure the QR code is not cropped, glare-free, and reasonably in focus.
+- Very small QR codes (< ~100 px wide in the photo) may fall below the detector's threshold — try zooming in or sending a higher-resolution photo.
+- Heavily rotated, perspective-warped or partially obscured QR codes may fail. Re-take the photo as straight-on as possible.
+- If detection still fails, OCR runs as a fallback and any human-readable text near the QR is still returned.
 </details>
 
 <details>

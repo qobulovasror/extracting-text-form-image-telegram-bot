@@ -1,4 +1,5 @@
 import asyncio
+import html
 import logging
 import os
 import re
@@ -57,6 +58,54 @@ def find_valid_card(text: str) -> str | None:
         if len(digits) == 16 and luhn_check(digits):
             return digits
     return None
+
+
+def decode_qr_codes_blocking(path: str) -> list[str]:
+    """CPU-bound: detect and decode any QR codes in the image.
+
+    Returns the list of non-empty payloads found. Tries multi-QR detection
+    first, then falls back to single-QR detection.
+    """
+    img = cv2.imread(path, cv2.IMREAD_COLOR)
+    if img is None:
+        return []
+
+    detector = cv2.QRCodeDetector()
+    payloads: list[str] = []
+
+    try:
+        ok, decoded_info, _points, _straight = detector.detectAndDecodeMulti(img)
+        if ok and decoded_info:
+            payloads = [s for s in decoded_info if s]
+    except cv2.error:
+        logger.exception("QR detectAndDecodeMulti failed")
+
+    if not payloads:
+        try:
+            data, _points, _straight = detector.detectAndDecode(img)
+            if data:
+                payloads = [data]
+        except cv2.error:
+            logger.exception("QR detectAndDecode failed")
+
+    logger.info("QR decode found %d payload(s)", len(payloads))
+    return payloads
+
+
+def format_qr_reply(payloads: list[str]) -> str:
+    """Build an HTML reply for one or more decoded QR payloads."""
+    def block(s: str) -> str:
+        truncated = s[:MAX_OCR_OUTPUT_CHARS]
+        suffix = "\n…(truncated)" if len(s) > MAX_OCR_OUTPUT_CHARS else ""
+        return f"<pre>{html.escape(truncated)}{suffix}</pre>"
+
+    if len(payloads) == 1:
+        return f"<b>📷 QR code:</b>\n{block(payloads[0])}"
+
+    parts = [f"<b>📷 QR codes ({len(payloads)}):</b>"]
+    for i, payload in enumerate(payloads, 1):
+        parts.append(f"<b>{i}.</b>\n{block(payload)}")
+    return "\n".join(parts)
 
 
 def preprocess_variants(path: str) -> list[tuple[str, np.ndarray]]:
@@ -168,7 +217,9 @@ dp.message.middleware(RateLimitMiddleware(RATE_LIMIT_REQUESTS, RATE_LIMIT_WINDOW
 async def on_start(message: Message) -> None:
     await message.answer(
         "👋 Send me a photo and I'll extract its text.\n\n"
-        "If the image contains a 16-digit bank card number, I'll return "
+        "📷 If the image contains a <b>QR code</b>, I'll decode it and return "
+        "its content (URLs, Wi-Fi, plain text, …).\n"
+        "💳 If the image contains a 16-digit bank card number, I'll return "
         "<b>only</b> the card number (validated with the Luhn algorithm).\n\n"
         f"Limit: {RATE_LIMIT_REQUESTS} images per {RATE_LIMIT_WINDOW}s."
     )
@@ -193,6 +244,11 @@ async def on_photo(message: Message, bot: Bot) -> None:
         logger.info("Downloaded photo from user %s: %d bytes", message.from_user.id, size)
         if size == 0:
             raise ValueError("Downloaded image is empty")
+
+        qr_payloads = await asyncio.to_thread(decode_qr_codes_blocking, tmp_path)
+        if qr_payloads:
+            await status_msg.edit_text(format_qr_reply(qr_payloads))
+            return
 
         text = await asyncio.to_thread(process_image_blocking, tmp_path)
         logger.info("Final OCR text length=%d for user %s", len(text), message.from_user.id)
